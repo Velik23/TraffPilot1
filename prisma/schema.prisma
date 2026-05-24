@@ -1,0 +1,399 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ── Enums ────────────────────────────────────────────────────────────────────
+
+enum Role {
+  admin
+  buyer
+  viewer
+}
+
+enum ProjectStatus {
+  active
+  inactive
+}
+
+enum PixelProvider {
+  facebook
+  tiktok
+}
+
+enum PostbackMethod {
+  GET
+  POST
+}
+
+enum EventType {
+  subscribe
+  unsubscribe
+  contact
+  registration
+  first_deposit
+  repeat_deposit
+  bot_activation
+  custom
+}
+
+enum BroadcastStatus {
+  draft
+  queued
+  running
+  completed
+  cancelled
+  failed
+}
+
+enum ScenarioTrigger {
+  subscribe
+  bot_activation
+  first_deposit
+  repeat_deposit
+  registration
+  unsubscribe
+  custom_event
+}
+
+enum LandingTheme {
+  auto
+  dark
+  light
+}
+
+// ── Auth ─────────────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role     @default(viewer)
+  timezone     String   @default("Europe/Kyiv")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  projectMembers ProjectMember[]
+  sessions       Session[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// ── Projects ─────────────────────────────────────────────────────────────────
+
+model Project {
+  id           String        @id @default(cuid())
+  name         String
+  description  String?
+  avatar       String?
+  botToken     String?
+  chatId       String?
+  webhookSlug  String?       @unique
+  joinDelay    Int           @default(0)
+  autoApprove  Boolean       @default(true)
+  status       ProjectStatus @default(active)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  members        ProjectMember[]
+  welcomeMessage WelcomeMessage?
+  autoResponses  AutoResponse[]
+  scenarios      Scenario[]
+  landings       Landing[]
+  pixels         Pixel[]
+  postbacks      Postback[]
+  subscribers    Subscriber[]
+  events         Event[]
+  broadcasts     Broadcast[]
+
+  @@map("projects")
+}
+
+model ProjectMember {
+  projectId String
+  userId    String
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@map("project_members")
+}
+
+// ── Bot messages ─────────────────────────────────────────────────────────────
+
+model WelcomeMessage {
+  id        String   @id @default(cuid())
+  projectId String   @unique
+  text      String   @db.Text
+  mediaUrl  String?
+  mediaType String?
+  buttons   Json     @default("[]")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("welcome_messages")
+}
+
+model AutoResponse {
+  id        String   @id @default(cuid())
+  projectId String
+  trigger   String
+  text      String   @db.Text
+  mediaUrl  String?
+  mediaType String?
+  buttons   Json     @default("[]")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("auto_responses")
+}
+
+// ── Scenarios ─────────────────────────────────────────────────────────────────
+
+model Scenario {
+  id          String          @id @default(cuid())
+  projectId   String
+  name        String
+  triggerType ScenarioTrigger
+  enabled     Boolean         @default(true)
+  stats       Json            @default("{\"started\":0,\"sent\":0,\"queued\":0,\"errors\":0}")
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  project Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  steps   ScenarioStep[]
+
+  @@map("scenarios")
+}
+
+model ScenarioStep {
+  id           String   @id @default(cuid())
+  scenarioId   String
+  order        Int
+  delayMinutes Int      @default(0)
+  text         String   @db.Text
+  mediaUrl     String?
+  mediaType    String?
+  buttons      Json     @default("[]")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  scenario Scenario @relation(fields: [scenarioId], references: [id], onDelete: Cascade)
+
+  @@unique([scenarioId, order])
+  @@map("scenario_steps")
+}
+
+// ── Landings & Domains ────────────────────────────────────────────────────────
+
+model Domain {
+  id         String    @id @default(cuid())
+  name       String    @unique
+  ipAddress  String?
+  verified   Boolean   @default(false)
+  expiresAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  landings Landing[]
+
+  @@map("domains")
+}
+
+model Landing {
+  id        String       @id @default(cuid())
+  projectId String
+  domainId  String?
+  name      String
+  slug      String       @unique
+  html      String?      @db.Text
+  theme     LandingTheme @default(auto)
+  pixelIds  String[]     @default([])
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  domain     Domain?     @relation(fields: [domainId], references: [id])
+  subscribers Subscriber[]
+
+  @@map("landings")
+}
+
+// ── Pixels & Postbacks ────────────────────────────────────────────────────────
+
+model Pixel {
+  id            String        @id @default(cuid())
+  projectId     String
+  provider      PixelProvider
+  pixelId       String
+  accessToken   String
+  testEventCode String?
+  events        String[]      @default([])
+  enabled       Boolean       @default(true)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  logs    PixelLog[]
+
+  @@map("pixels")
+}
+
+model PixelLog {
+  id        String   @id @default(cuid())
+  pixelId   String
+  eventType String
+  status    Int
+  response  String?  @db.Text
+  payload   Json?
+  createdAt DateTime @default(now())
+
+  pixel Pixel @relation(fields: [pixelId], references: [id], onDelete: Cascade)
+
+  @@map("pixel_logs")
+}
+
+model Postback {
+  id          String         @id @default(cuid())
+  projectId   String
+  eventType   EventType
+  method      PostbackMethod @default(GET)
+  urlTemplate String         @db.Text
+  enabled     Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  logs    PostbackLog[]
+
+  @@map("postbacks")
+}
+
+model PostbackLog {
+  id         String   @id @default(cuid())
+  postbackId String
+  eventType  EventType
+  status     Int?
+  response   String?  @db.Text
+  retryCount Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  postback Postback @relation(fields: [postbackId], references: [id], onDelete: Cascade)
+
+  @@map("postback_logs")
+}
+
+// ── Subscribers & Events ─────────────────────────────────────────────────────
+
+model Subscriber {
+  id           String    @id @default(cuid())
+  projectId    String
+  chatId       String
+  username     String?
+  firstName    String?
+  lastName     String?
+  country      String?
+  source       String?
+  campaignId   String?
+  adsetId      String?
+  adId         String?
+  placement    String?
+  subId1       String?
+  subId2       String?
+  subId3       String?
+  subId4       String?
+  subId5       String?
+  subId6       String?
+  landingId    String?
+  joinedAt     DateTime  @default(now())
+  leftAt       DateTime?
+  botActivated Boolean   @default(false)
+  totalSpent   Decimal   @default(0) @db.Decimal(12, 2)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  project Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  landing Landing?   @relation(fields: [landingId], references: [id])
+  events  Event[]
+
+  @@unique([projectId, chatId])
+  @@index([projectId, joinedAt])
+  @@index([projectId, botActivated])
+  @@index([projectId, leftAt])
+  @@map("subscribers")
+}
+
+model Event {
+  id           String    @id @default(cuid())
+  projectId    String
+  subscriberId String?
+  type         EventType
+  amount       Decimal?  @db.Decimal(12, 2)
+  currency     String?   @default("USD")
+  payload      Json?
+  country      String?
+  source       String?
+  campaignId   String?
+  adsetId      String?
+  adId         String?
+  placement    String?
+  landingId    String?
+  createdAt    DateTime  @default(now())
+
+  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  subscriber Subscriber? @relation(fields: [subscriberId], references: [id])
+
+  @@index([projectId, createdAt])
+  @@index([projectId, type])
+  @@map("events")
+}
+
+// ── Broadcasts ────────────────────────────────────────────────────────────────
+
+model Broadcast {
+  id          String          @id @default(cuid())
+  projectId   String
+  name        String
+  text        String          @db.Text
+  mediaUrl    String?
+  mediaType   String?
+  buttons     Json            @default("[]")
+  filters     Json            @default("{}")
+  status      BroadcastStatus @default(draft)
+  total       Int             @default(0)
+  sent        Int             @default(0)
+  failed      Int             @default(0)
+  scheduledAt DateTime?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("broadcasts")
+}
